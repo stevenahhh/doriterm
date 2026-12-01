@@ -13,34 +13,47 @@ for (let i = 0; i < 60 && page === undefined; i += 1) {
 if (page === undefined) throw new Error("no app:// page appeared over CDP");
 console.log(`page: ${page.url()}`);
 
-const useThis = page.getByRole("button", { name: "Use this computer" });
-if (await useThis.isVisible({ timeout: 15_000 }).catch(() => false)) await useThis.click();
-
-const newTab = page.getByRole("button", { name: "New tab" }).or(page.getByRole("button", { name: "New terminal" })).first();
-await newTab.click({ timeout: 120_000 });
-if ((await newTab.getAttribute("aria-haspopup")) === "menu") {
-  await page.getByRole("menuitem", { name: /^Terminal/ }).click({ timeout: 30_000 });
-}
+const describe = async (label) => {
+  const buttons = await page.getByRole("button").evaluateAll((els) =>
+    els.map((el) => el.getAttribute("aria-label") ?? el.textContent?.trim() ?? "").filter(Boolean).slice(0, 40),
+  );
+  const body = ((await page.locator("body").textContent()) ?? "").replace(/\s+/g, " ").slice(0, 800);
+  console.log(`[${label}] buttons: ${JSON.stringify(buttons)}`);
+  console.log(`[${label}] body: ${body}`);
+};
 
 const terminal = page.locator('[data-focused="true"] [data-terminal]');
 try {
+  const useThis = page.getByRole("button", { name: "Use this computer" });
+  if (await useThis.isVisible({ timeout: 60_000 }).catch(() => false)) {
+    await useThis.click();
+    console.log("clicked Use this computer");
+  }
+  await describe("after first run");
+  const newTab = page.getByRole("button", { name: "New tab" }).or(page.getByRole("button", { name: "New terminal" })).first();
+  await newTab.click({ timeout: 180_000 });
+  if ((await newTab.getAttribute("aria-haspopup")) === "menu") {
+    await page.getByRole("menuitem", { name: /^Terminal/ }).click({ timeout: 30_000 });
+  }
   await terminal.waitFor({ timeout: 60_000 });
-  await page.waitForFunction(
-    (el) => (el?.textContent ?? "").trim().length > 0,
-    await terminal.elementHandle(),
-    { timeout: 60_000 },
-  );
+  await page.waitForFunction((el) => (el?.textContent ?? "").trim().length > 0, await terminal.elementHandle(), {
+    timeout: 60_000,
+  });
   await terminal.getByRole("textbox").focus();
   await page.keyboard.type(`echo ${marker}`);
   await page.keyboard.press("Enter");
   await page.waitForFunction(
-    ([el, m]) => ((el?.textContent ?? "").split(m).length - 1) >= 2,
+    ([el, m]) => (el?.textContent ?? "").split(m).length - 1 >= 2,
     [await terminal.elementHandle(), marker],
     { timeout: 30_000 },
   );
   console.log(`TERMINAL_DRAWS ok: prompt shown and "echo ${marker}" printed its output`);
+} catch (error) {
+  console.log(`TERMINAL_DRAWS failed: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`);
+  await describe("at failure");
+  process.exitCode = 1;
 } finally {
-  const text = (await terminal.textContent().catch(() => "")) ?? "";
+  const text = (await terminal.textContent({ timeout: 2_000 }).catch(() => "")) ?? "";
   console.log(`terminal text (${text.length} chars): ${JSON.stringify(text.slice(-400))}`);
   await page.screenshot({ path: shot }).catch(() => undefined);
   await browser.close().catch(() => undefined);

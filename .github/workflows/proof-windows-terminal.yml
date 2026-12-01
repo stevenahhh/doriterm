@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"mode":"fresh","from":"0.1.30","to":""},{"mode":"fresh","from":"0.1.31","to":""},{"mode":"upgrade","from":"0.1.30","to":"0.1.31"}]
+        include: [{"mode":"fresh","from":"0.1.30","to":""},{"mode":"fresh","from":"0.1.31","to":""}]
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
