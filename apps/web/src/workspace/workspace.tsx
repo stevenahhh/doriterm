@@ -360,7 +360,9 @@ function WorkspaceScreen({ connection }: WorkspaceProps) {
   });
   const openFile = useStableCallback(
     (path: string, on: string | null) =>
-      void layout.openPanel(VIEWER_MODS[viewerKind(path)], fileName(path), on === null ? { path } : { path, on }),
+      void layout.openPanel(VIEWER_MODS[viewerKind(path)], fileName(path), on === null ? { path } : { path, on }, {
+        beside: true,
+      }),
   );
   const terminalsLoaded = fed.loaded;
   const terminalsError = fed.loaded ? null : fed.error;
