@@ -52,6 +52,41 @@ test("with agents, the phone lists them by state under filter pills; its header 
   }
 });
 
+test("a filter pill restyles no list row it leaves as it was: no tab stop is written again with its own value", async ({
+  page,
+}) => {
+  const agents = [startAgent("host", "quietask", "blocked"), startAgent("host", "quietwork", "working")];
+  try {
+    await page.goto("/");
+    const pills = page.getByRole("radiogroup", { name: "Show agents" });
+    await expect(pills.getByRole("radio", { name: /^Working/ })).toBeVisible({ timeout: 20_000 });
+    // Every write of a row's tab stop that keeps its value, from now on: each one restyled the page for nothing (#3180).
+    await page.evaluate(() => {
+      Reflect.set(window, "__sameStops", 0);
+      new MutationObserver((records) => {
+        const same = records.filter(
+          (record) =>
+            record.target instanceof Element &&
+            record.target.getAttribute(record.attributeName ?? "") === record.oldValue,
+        );
+        Reflect.set(window, "__sameStops", Number(Reflect.get(window, "__sameStops")) + same.length);
+      }).observe(document.body, {
+        subtree: true,
+        attributes: true,
+        attributeOldValue: true,
+        attributeFilter: ["tabindex", "data-roving-stop"],
+      });
+    });
+    await pills.getByRole("radio", { name: /^Working/ }).click();
+    await expect(page.getByRole("region", { name: "Needs you", exact: true })).toHaveCount(0);
+    await pills.getByRole("radio", { name: "All" }).click();
+    await expect(page.getByRole("region", { name: "Needs you", exact: true })).toBeVisible();
+    expect(await page.evaluate(() => Number(Reflect.get(window, "__sameStops")))).toBe(0);
+  } finally {
+    for (const agent of agents) endAgent("host", agent);
+  }
+});
+
 test("with two machines and no agent, the phone shows no sort control and no filter pills", async ({ page }) => {
   for (const core of ["host", "machine"] as const) {
     for (const address of addressesOn(core)) hcOn(core, ["kill", address]);

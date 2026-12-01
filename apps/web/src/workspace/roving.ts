@@ -27,6 +27,18 @@ function actionsOf(row: HTMLButtonElement): HTMLButtonElement[] {
   return [...parent.querySelectorAll("button")].filter((button) => button !== row);
 }
 
+/**
+ * Sets a button's tab index only when it differs, read from its attribute: setting it, even to the value it has, makes
+ * the page restyle, and this runs after every change to the lists (#3180).
+ */
+function setTabIndex(button: HTMLButtonElement, index: number): void {
+  if (button.getAttribute("tabindex") !== String(index)) button.tabIndex = index;
+}
+
+function setStop(row: HTMLButtonElement, stop: boolean): void {
+  if (row.hasAttribute(STOP) !== stop) row.toggleAttribute(STOP, stop);
+}
+
 /** Keeps one row per list in the Tab order: the last one focused, else the selected one, else the first. */
 export function syncStops(root: Element): void {
   for (const section of root.querySelectorAll("section")) {
@@ -36,9 +48,9 @@ export function syncStops(root: Element): void {
       rows.find((row) => row.getAttribute("aria-current") === "true") ??
       rows[0];
     for (const row of rows) {
-      row.tabIndex = row === stop ? 0 : -1;
-      row.toggleAttribute(STOP, row === stop);
-      for (const action of actionsOf(row)) action.tabIndex = -1;
+      setTabIndex(row, row === stop ? 0 : -1);
+      setStop(row, row === stop);
+      for (const action of actionsOf(row)) setTabIndex(action, -1);
     }
   }
 }
@@ -48,8 +60,8 @@ export function rememberStop(target: EventTarget | null): void {
   const section = target.closest("section");
   if (section === null || !rowsOf(section).includes(target)) return;
   for (const row of rowsOf(section)) {
-    row.tabIndex = row === target ? 0 : -1;
-    row.toggleAttribute(STOP, row === target);
+    setTabIndex(row, row === target ? 0 : -1);
+    setStop(row, row === target);
   }
 }
 
