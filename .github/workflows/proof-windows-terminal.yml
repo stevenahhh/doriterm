@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"mode":"fresh","from":"0.1.30","to":""},{"mode":"fresh","from":"0.1.31","to":""}]
+        include: [{"mode":"fresh","from":"0.1.30","to":""},{"mode":"fresh","from":"0.1.31","to":""},{"mode":"upgrade","from":"0.1.30","to":"0.1.31"}]
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -54,7 +54,8 @@ jobs:
             }
             throw "Doriterm $v did not install"
           }
-          function Prove($app, $label) {
+          function Prove($app, $label, $mode) {
+            $env:MODE = $mode
             $log = "$env:RUNNER_TEMP\$label-app.log"
             $proc = Start-Process -FilePath $app -ArgumentList "--remote-debugging-port=9333", "--enable-logging=stderr" -RedirectStandardError $log -RedirectStandardOutput "$log.out" -PassThru
             Push-Location "$env:RUNNER_TEMP\pw"
@@ -69,15 +70,17 @@ jobs:
           if ("${{ matrix.to }}" -ne "") {
             $old = Install-Doriterm "${{ matrix.from }}"
             Write-Host "installed ${{ matrix.from }} at $old"
-            $c = Prove $old "before"
+            $env:MARKER = "dtup$PID"
+            $c = Prove $old "before" "new"
             Write-Host "before-upgrade proof exit $c"
+            if ($c -ne 0) { Write-Error "the old version did not draw a terminal before the upgrade"; exit 1 }
             $new = Install-Doriterm "${{ matrix.to }}"
             Write-Host "upgraded to ${{ matrix.to }} at $new"
-            $code = Prove $new "after"
+            $code = Prove $new "after" "reattach"
           } else {
             $app = Install-Doriterm "${{ matrix.from }}"
             Write-Host "installed ${{ matrix.from }} at $app"
-            $code = Prove $app "fresh"
+            $code = Prove $app "fresh" "new"
           }
           if ($code -ne 0) { Write-Error "the terminal did not draw (exit $code)"; exit 1 }
       - name: Screenshots
