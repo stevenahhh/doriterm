@@ -1,0 +1,47 @@
+import { chromium } from "playwright-core";
+
+const port = process.env.CDP_PORT ?? "9333";
+const shot = process.env.SHOT ?? "terminal.png";
+const marker = `dtproof${process.pid}`;
+
+const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 60_000 });
+let page;
+for (let i = 0; i < 60 && page === undefined; i += 1) {
+  page = browser.contexts().flatMap((context) => context.pages()).find((each) => each.url().startsWith("app://"));
+  if (page === undefined) await new Promise((resolve) => setTimeout(resolve, 1000));
+}
+if (page === undefined) throw new Error("no app:// page appeared over CDP");
+console.log(`page: ${page.url()}`);
+
+const useThis = page.getByRole("button", { name: "Use this computer" });
+if (await useThis.isVisible({ timeout: 15_000 }).catch(() => false)) await useThis.click();
+
+const newTab = page.getByRole("button", { name: "New tab" }).or(page.getByRole("button", { name: "New terminal" })).first();
+await newTab.click({ timeout: 120_000 });
+if ((await newTab.getAttribute("aria-haspopup")) === "menu") {
+  await page.getByRole("menuitem", { name: /^Terminal/ }).click({ timeout: 30_000 });
+}
+
+const terminal = page.locator('[data-focused="true"] [data-terminal]');
+try {
+  await terminal.waitFor({ timeout: 60_000 });
+  await page.waitForFunction(
+    (el) => (el?.textContent ?? "").trim().length > 0,
+    await terminal.elementHandle(),
+    { timeout: 60_000 },
+  );
+  await terminal.getByRole("textbox").focus();
+  await page.keyboard.type(`echo ${marker}`);
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(
+    ([el, m]) => ((el?.textContent ?? "").split(m).length - 1) >= 2,
+    [await terminal.elementHandle(), marker],
+    { timeout: 30_000 },
+  );
+  console.log(`TERMINAL_DRAWS ok: prompt shown and "echo ${marker}" printed its output`);
+} finally {
+  const text = (await terminal.textContent().catch(() => "")) ?? "";
+  console.log(`terminal text (${text.length} chars): ${JSON.stringify(text.slice(-400))}`);
+  await page.screenshot({ path: shot }).catch(() => undefined);
+  await browser.close().catch(() => undefined);
+}

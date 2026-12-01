@@ -1,0 +1,89 @@
+name: Proof - Windows desktop draws a terminal
+
+on:
+  push:
+    branches: [proof/windows-terminal-draw]
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    name: ${{ matrix.mode }} ${{ matrix.from }}${{ matrix.to && ' -> ' || '' }}${{ matrix.to }}
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"mode":"fresh","from":"0.1.30","to":""},{"mode":"fresh","from":"0.1.31","to":""},{"mode":"upgrade","from":"0.1.30","to":"0.1.31"}]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Tools
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\pw" | Out-Null
+          Copy-Item .github/proof/terminal-draws.mjs "$env:RUNNER_TEMP\pw\"
+          Set-Location "$env:RUNNER_TEMP\pw"
+          npm init -y | Out-Null
+          npm install --no-audit --no-fund playwright-core@1.64.1 | Out-Null
+          node --version
+      - name: Download installers
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\dl" | Out-Null
+          foreach ($v in @("${{ matrix.from }}", "${{ matrix.to }}")) {
+            if ($v -eq "") { continue }
+            gh release download "v$v" --pattern "Doriterm-$v-x64-setup.exe" --dir "$env:RUNNER_TEMP\dl"
+          }
+          Get-ChildItem "$env:RUNNER_TEMP\dl"
+      - name: Install, launch and prove
+        run: |
+          $ErrorActionPreference = "Stop"
+          function Install-Doriterm($v) {
+            $setup = "$env:RUNNER_TEMP\dl\Doriterm-$v-x64-setup.exe"
+            Start-Process -FilePath $setup -ArgumentList "/S" -Wait
+            $expected = "$v.0"
+            foreach ($i in 1..60) {
+              $app = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter Doriterm.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+              if ($app -and $app.VersionInfo.ProductVersion -eq $expected) { return $app.FullName }
+              Start-Sleep -Seconds 2
+            }
+            throw "Doriterm $v did not install"
+          }
+          function Prove($app, $label) {
+            $log = "$env:RUNNER_TEMP\$label-app.log"
+            $proc = Start-Process -FilePath $app -ArgumentList "--remote-debugging-port=9333", "--enable-logging=stderr" -RedirectStandardError $log -RedirectStandardOutput "$log.out" -PassThru
+            Push-Location "$env:RUNNER_TEMP\pw"
+            $env:SHOT = "$env:RUNNER_TEMP\$label.png"
+            node terminal-draws.mjs | Out-Host
+            $code = $LASTEXITCODE
+            Pop-Location
+            Get-Process -Name Doriterm -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep -Seconds 3
+            return $code
+          }
+          if ("${{ matrix.to }}" -ne "") {
+            $old = Install-Doriterm "${{ matrix.from }}"
+            Write-Host "installed ${{ matrix.from }} at $old"
+            $c = Prove $old "before"
+            Write-Host "before-upgrade proof exit $c"
+            $new = Install-Doriterm "${{ matrix.to }}"
+            Write-Host "upgraded to ${{ matrix.to }} at $new"
+            $code = Prove $new "after"
+          } else {
+            $app = Install-Doriterm "${{ matrix.from }}"
+            Write-Host "installed ${{ matrix.from }} at $app"
+            $code = Prove $app "fresh"
+          }
+          if ($code -ne 0) { Write-Error "the terminal did not draw (exit $code)"; exit 1 }
+      - name: Screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: proof-${{ matrix.mode }}-${{ matrix.from }}-${{ matrix.to }}
+          path: ${{ runner.temp }}/*.png
+          if-no-files-found: ignore
