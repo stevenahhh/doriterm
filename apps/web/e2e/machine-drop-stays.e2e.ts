@@ -146,19 +146,15 @@ test.describe("the terminal in view when its machine drops (#2464)", () => {
     await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(1);
     expect(await shownWhole(down)).toBe(true);
     const pane = page.locator('[data-focused="true"]');
-    await expect(pane.getByText(`${MACHINE_NAME} is offline`)).toHaveCount(0);
+    await expect(pane.getByText(`${MACHINE_NAME} is unreachable`)).toHaveCount(0);
     await capture(page, "machine-down-desktop");
-    await expect(pane.getByText(`${MACHINE_NAME} is offline`)).toBeVisible({ timeout: OFFLINE_BOUND_MS });
-    // One way to dial now, one to the Devices hub; a machine added by hand also offers Remove (#2456), not a retry.
-    await expect(pane.getByRole("button", { name: "Reconnect" })).toHaveCount(1);
-    await expect(pane.getByRole("button")).toHaveText(["Reconnect", "Open Devices", /^Remove/]);
-    // Remove asks first: nothing leaves until the question is answered, and Cancel keeps the machine and its pane.
-    await pane.getByRole("button", { name: `Remove ${MACHINE_NAME}\u2026` }).click();
-    const question = page.getByRole("dialog", { name: `Remove ${MACHINE_NAME}?` });
-    await expect(question).toBeVisible();
-    await question.getByRole("button", { name: "Cancel" }).click();
-    await expect(question).toHaveCount(0);
-    await expect(pane.getByText(`${MACHINE_NAME} is offline`)).toBeVisible();
+    await expect(pane.getByText(`${MACHINE_NAME} is unreachable`)).toBeVisible({ timeout: OFFLINE_BOUND_MS });
+    // As mockup 08: one way to dial now and one to the Devices hub; Remove lives in the header's menu (#2456, #3195).
+    await expect(pane.getByRole("button")).toHaveText(["Reconnect", "Open Devices"]);
+    // The pane already says it, so the sidebar raises no second callout for the machine on screen (#3195).
+    await expect(
+      page.getByRole("region", { name: MACHINE_NAME, exact: true }).getByRole("status").filter({ hasText: "offline" }),
+    ).toHaveCount(0);
     // The page's own link is up, but beside the machine's name the bar speaks for the machine: it is offline.
     await expect(down).toHaveCount(0);
     await expect(bar).toContainText(`${MACHINE_NAME} is offline`);
@@ -196,7 +192,7 @@ test.describe("the terminal in view when its machine drops (#2464)", () => {
     // The reason says it keeps trying, so it takes the reconnect line's place: one line, and the terminal keeps its rows.
     await expect(status).toHaveCount(0);
     await capture(page, "machine-down-phone");
-    await expect(page.getByText(`${MACHINE_NAME} is offline`)).toBeVisible({ timeout: OFFLINE_BOUND_MS });
+    await expect(page.getByText(`${MACHINE_NAME} is unreachable`)).toBeVisible({ timeout: OFFLINE_BOUND_MS });
     await expect(page.getByRole("button", { name: "Reconnect" })).toHaveCount(1);
     await expect(status).toHaveCount(0);
     await capture(page, "offline-phone");
@@ -240,7 +236,7 @@ test.describe("the terminal in view when its machine drops (#2464)", () => {
     expect(await overlap(said, unfocused.locator(`[data-terminal="${remote}"]`))).toBe(false);
     await capture(page, "split-reconnecting-desktop");
     // Past the grace the pane says the machine is offline, and its header no longer says it reconnects (#2505 review).
-    await expect(unfocused.getByText(`${MACHINE_NAME} is offline`)).toBeVisible({ timeout: OFFLINE_BOUND_MS });
+    await expect(unfocused.getByText(`${MACHINE_NAME} is unreachable`)).toBeVisible({ timeout: OFFLINE_BOUND_MS });
     await expect(said).toHaveCount(0);
     reconnect();
   });

@@ -109,7 +109,7 @@ test("the session sheet offers Find in terminal only while its machine is online
 
     // Offline, the screen draws MachineOffline in place of the terminal, so no view can take terminal.search.
     switchTo("drop");
-    await expect(page.getByRole("heading", { name: `${MACHINE_NAME} is offline` })).toBeVisible({
+    await expect(page.getByRole("heading", { name: `${MACHINE_NAME} is unreachable` })).toBeVisible({
       timeout: OFFLINE_BOUND_MS,
     });
     await actions.click();

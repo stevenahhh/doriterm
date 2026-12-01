@@ -54,7 +54,7 @@ test("a dictation under way ends when its machine drops: the recognizer is abort
 
     switchTo("drop");
     await expect(terminal).toHaveCount(0, { timeout: OFFLINE_BOUND_MS });
-    await expect(page.getByText(`${MACHINE_NAME} is offline`)).toBeVisible();
+    await expect(page.getByText(`${MACHINE_NAME} is unreachable`)).toBeVisible();
     await expect(strip(page)).toHaveCount(0);
     await expect(mic(page)).toHaveCount(0);
     await expect.poll(() => speech.aborts()).toBe(1);
