@@ -12,8 +12,10 @@ const overlayOpen = (): boolean =>
 /** Keeps the native view on the pane's box while the pane is shown and nothing overlays it; hides it otherwise. */
 function useViewOverBox(id: string, url: string, shown: boolean): RefObject<HTMLDivElement | null> {
   const box = useRef<HTMLDivElement>(null);
-  // The view is created once at its first address; later ones go through `navigate`.
+  // The view is created once at its first address; later ones go through `navigate`. A blank pane's first address is
+  // the one typed into it.
   const first = useRef(url);
+  if (first.current === "") first.current = url;
   const browser = useMemo(() => desktopBrowser(), []);
   useEffect(() => {
     const element = box.current;
@@ -99,7 +101,7 @@ export function BrowserPane({
   const loading = page?.loading === true;
   return (
     <section
-      aria-label={`${page?.title || shownAddress(current)} browser`}
+      aria-label={`${page?.title || shownAddress(current) || "New page"} browser`}
       data-slot="browser"
       className="flex min-h-0 min-w-0 flex-1 flex-col bg-card"
     >
@@ -131,6 +133,9 @@ export function BrowserPane({
         >
           <input
             aria-label="Address"
+            placeholder="Enter an address"
+            // Open browser makes a pane with no address: the keyboard goes straight to it.
+            autoFocus={url === ""}
             value={typed}
             onChange={(event) => setTyped(event.target.value)}
             spellCheck={false}
@@ -151,6 +156,16 @@ export function BrowserPane({
             <Button variant="secondary" onClick={() => void navigator.clipboard.writeText(current)}>
               Copy address
             </Button>
+          }
+        />
+      ) : body.kind === "blank" ? (
+        <EmptyState
+          icon={<Globe aria-hidden />}
+          title="Enter an address"
+          description={
+            browser === null
+              ? "Pages open inside Doriterm in the desktop app; here one opens in a new tab."
+              : "The page opens here."
           }
         />
       ) : body.kind === "new-tab" ? (
