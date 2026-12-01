@@ -1,7 +1,7 @@
 import type { TerminalStream } from "@doriface/client";
 import { cn } from "@doriface/ui";
 import { Terminal, type TerminalHandle, type WTerm } from "@wterm/react";
-import { TERMINAL_RENDERER } from "./renderer-choice.ts";
+import { terminalRendererHere } from "./renderer-choice.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useHeldGrid } from "./use-held-grid.ts";
 import { handBack } from "./hand-back.ts";
@@ -275,7 +275,7 @@ export function TerminalView(props: TerminalViewProps) {
           ref={handle}
           core={core}
           autoResize
-          renderer={TERMINAL_RENDERER}
+          renderer={terminalRendererHere()}
           renderingPaused={paintHeld}
           {...(options.cursorBlink === undefined ? {} : { cursorBlink: options.cursorBlink })}
           aria-label={label}

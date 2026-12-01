@@ -35,7 +35,16 @@ export function gpuWebgl2(): boolean {
 export const terminalRenderer = (choice: RendererChoice, onGpu: () => boolean): TerminalRenderer =>
   choice === "auto" ? (onGpu() ? "webgl" : "dom") : choice;
 
-export const TERMINAL_RENDERER: TerminalRenderer = terminalRenderer(
-  rendererChoice(import.meta.env["VITE_TERMINAL_RENDERER"]),
-  gpuWebgl2,
+/**
+ * Asks `choose` once, the first time a terminal is drawn, and keeps the answer: asking the browser makes a WebGL2
+ * context, which cost the first load of every page tens of milliseconds while no terminal was on it yet (#3180).
+ */
+export function chosenOnce(choose: () => TerminalRenderer): () => TerminalRenderer {
+  let chosen: TerminalRenderer | null = null;
+  return () => (chosen ??= choose());
+}
+
+/** The renderer that draws terminals on this page. */
+export const terminalRendererHere = chosenOnce(() =>
+  terminalRenderer(rendererChoice(import.meta.env["VITE_TERMINAL_RENDERER"]), gpuWebgl2),
 );

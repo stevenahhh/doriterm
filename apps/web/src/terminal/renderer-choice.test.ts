@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { gpuWebgl2, isGpuRenderer, rendererChoice, terminalRenderer } from "./renderer-choice.ts";
+import { chosenOnce, gpuWebgl2, isGpuRenderer, rendererChoice, terminalRenderer } from "./renderer-choice.ts";
 
 const asked = (): boolean => {
   throw new Error("asked the browser");
@@ -42,5 +42,16 @@ describe("terminal renderer (#2810)", () => {
   test("without OffscreenCanvas there is no GPU WebGL2", () => {
     expect(typeof OffscreenCanvas).toBe("undefined");
     expect(gpuWebgl2()).toBe(false);
+  });
+
+  test("the browser is asked once, when a terminal first wants its renderer, not before (#3180)", () => {
+    let asks = 0;
+    const here = chosenOnce(() => {
+      asks += 1;
+      return "webgl";
+    });
+    expect(asks).toBe(0);
+    expect([here(), here(), here()]).toEqual(["webgl", "webgl", "webgl"]);
+    expect(asks).toBe(1);
   });
 });
