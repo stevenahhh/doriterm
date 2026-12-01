@@ -29,9 +29,15 @@ try {
     await useThis.click();
     console.log("clicked Use this computer");
   }
-  await describe("after first run");
+  const install = page.getByRole("button", { name: "Install herdr-core" });
   const newTab = page.getByRole("button", { name: "New tab" }).or(page.getByRole("button", { name: "New terminal" })).first();
-  await newTab.click({ timeout: 180_000 });
+  await install.or(newTab).first().waitFor({ timeout: 120_000 });
+  if (await install.isVisible().catch(() => false)) {
+    await install.click();
+    console.log("clicked Install herdr-core");
+  }
+  await describe("after first run");
+  await newTab.click({ timeout: 300_000 });
   if ((await newTab.getAttribute("aria-haspopup")) === "menu") {
     await page.getByRole("menuitem", { name: /^Terminal/ }).click({ timeout: 30_000 });
   }
