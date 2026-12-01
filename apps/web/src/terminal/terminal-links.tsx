@@ -90,12 +90,14 @@ export function TerminalLinks({ wt, address }: { readonly wt: WTerm; readonly ad
       setHover(link === null ? null : { link, lines: underlines(wt, link) });
     };
     // Where a clicked link goes is the person's choice for its kind (Settings, Links); a link whose text is not its
-    // target, or one that may not open, always shows its real target first.
-    const open = (link: TerminalLink, x: number, y: number): void => {
+    // target, or one that may not open, always shows its real target first. Shift with the click takes a web link to
+    // the system's browser whatever the choice, so a browser pane default never hides it (#3201).
+    const open = (link: TerminalLink, x: number, y: number, external: boolean): void => {
       const kind =
         link.path !== undefined ? "file" : link.href === null || showsOtherTarget(link) ? null : linkKind(link.href);
-      const target =
+      const chosen =
         kind === null ? "ask" : usableTarget(kind, linkTargetStore.targets[kind], desktopBrowser() !== null);
+      const target = external && kind === "web" ? "open" : chosen;
       if (target === "pane" && link.href !== null) openUrl(link.href, machine);
       else if (target === "open" && link.path !== undefined) openFile(link.path, machine);
       else if (target === "open" && link.href !== null) openTerminalLink(link.href);
@@ -125,7 +127,7 @@ export function TerminalLinks({ wt, address }: { readonly wt: WTerm; readonly ad
       event.preventDefault();
       event.stopImmediatePropagation();
       if (touch) setOffer({ link, x: event.clientX, y: event.clientY });
-      else open(link, event.clientX, event.clientY);
+      else open(link, event.clientX, event.clientY, event.shiftKey);
     };
     const onPointerDown = (event: PointerEvent): void => {
       pressedByTouch.current = event.pointerType === "touch";

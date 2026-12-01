@@ -2,11 +2,12 @@ import type { HcConnection } from "@doriface/client";
 import { cn, IconButton, Menu, MenuItem, NeedsYouPill, useToastManager, type WorkspaceTab } from "@doriface/ui";
 import { Columns2, PanelLeft, PanelRight, Rows2 } from "lucide-react";
 import { FILES_TAB } from "../files/files-tab.tsx";
+import { askTreeFocus } from "../files/tree-focus.ts";
 import { InspectorColumn } from "../inspector/inspector-column.tsx";
 import { registerInspectorTab } from "../inspector/inspector-registry.ts";
 import { TOGGLE_INSPECTOR, useInspector } from "../inspector/use-inspector.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { actionChosen } from "../keys/dispatcher.ts";
+import { actionChosen, runAction } from "../keys/dispatcher.ts";
 import { useActionKeys } from "../keys/use-action-keys.ts";
 import { useWidthTier } from "../layout/width-tier.ts";
 import { DictateButton } from "../voice/dictate-button.tsx";
@@ -132,6 +133,7 @@ export function DesktopShell(props: DesktopShellProps) {
   }, [medium, drawer]);
   const sidebarKeys = useActionKeys("layout.toggle:sidebar");
   const newTabKeys = useActionKeys("tab.new");
+  const openFileKeys = useActionKeys("app.open_file");
   const moveLeftKeys = useActionKeys("tab.move:left");
   const moveRightKeys = useActionKeys("tab.move:right");
   const focusSidebar = useFocusSidebar(shown, () => setSidebar(true));
@@ -184,6 +186,13 @@ export function DesktopShell(props: DesktopShellProps) {
     (address, name) => renameTerminalAndTab(sessionCalls(connection), layout, address, name),
     (address) => terminals.find((terminal) => terminal.address === address)?.labels[TITLE_LABEL] ?? "",
   );
+  const focusedMachine =
+    (focusedAddress === null ? undefined : machineOf(focusedAddress)) ?? connection.hello.core.name;
+  const focusedTerminal = focusedAddress === null ? undefined : byAddress.get(focusedAddress);
+  const inspector = useInspector({
+    layout,
+    folder: focusedTerminal === undefined ? null : (focusedTerminal.foreground?.cwd ?? focusedTerminal.cwd),
+  });
   useAppActions({
     terminals,
     layout,
@@ -199,6 +208,12 @@ export function DesktopShell(props: DesktopShellProps) {
     onFocusSidebar: focusSidebar,
     onFilterSidebar: filterSidebar,
     onSession,
+    onOpenFile: () => {
+      if (inspector === null || inspector.readOnly !== null) return false;
+      inspector.show(FILES_TAB.id);
+      askTreeFocus();
+      return true;
+    },
     // The session in view, as the tab bar's mic acts on it; none in view (or its machine offline) leaves the key alone.
     onDictate: () => {
       const target = terminals.find((terminal) => terminal.address === focusedAddress);
@@ -207,13 +222,6 @@ export function DesktopShell(props: DesktopShellProps) {
       return true;
     },
     focusedTab,
-  });
-  const focusedMachine =
-    (focusedAddress === null ? undefined : machineOf(focusedAddress)) ?? connection.hello.core.name;
-  const focusedTerminal = focusedAddress === null ? undefined : byAddress.get(focusedAddress);
-  const inspector = useInspector({
-    layout,
-    folder: focusedTerminal === undefined ? null : (focusedTerminal.foreground?.cwd ?? focusedTerminal.cwd),
   });
   const inspectorKeys = useActionKeys(TOGGLE_INSPECTOR);
   // As on the phone: a focused terminal that is gone, whose machine is offline, or whose view showed it had ended has
@@ -407,9 +415,10 @@ export function DesktopShell(props: DesktopShellProps) {
                 <NewTabMenu
                   connection={connection}
                   newTabKeys={newTabKeys}
+                  openFileKeys={openFileKeys}
                   onNew={onNew}
                   onAgent={onNewAgent}
-                  onSpace={onNewSpace}
+                  onFile={() => void runAction("app.open_file")}
                 />
               }
               onRename={tabRename.open}
