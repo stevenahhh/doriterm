@@ -8,3 +8,8 @@
   its cell colors under the WebGL frame, nor paints its text rows under it while the frame shows them.
 - A terminal drawn with WebGL that is shown again from a hidden tab or pane puts its WebGL frame over its own lines again,
   not the whole history above them.
+
+### Workspace
+
+- A scroll area's hidden scrollbar (the sidebar's lists) no longer makes the page draw everything after it into one extra
+  layer as large as the window, which held about 50 MB of GPU memory on a high-density display.
