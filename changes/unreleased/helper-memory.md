@@ -8,3 +8,6 @@
   its cell colors under the WebGL frame.
 - Terminals drawn with WebGL keep putting each new frame on screen when several large ones draw at once (four panes on a
   high-density display): their canvases could stop taking new frames, and the page's text showed under them instead.
+- A terminal drawn with WebGL no longer shows other terminals' characters in its own cells after they filled the glyph
+  cache they share (many distinct CJK glyphs and emoji in several panes): shown again from a hidden tab, or redrawn for its
+  cursor or a selection, it draws its cells anew first.
