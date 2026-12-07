@@ -6,3 +6,5 @@
   freed once no terminal uses that font; a terminal in a hidden tab or a pane hidden by a zoom frees its canvas until it
   is shown again, when it appears with its screen as it was; and a terminal drawn with WebGL keeps no second canvas of
   its cell colors under the WebGL frame.
+- A terminal drawn with WebGL that is shown again from a hidden tab or pane puts its WebGL frame over its own lines again,
+  not the whole history above them.
