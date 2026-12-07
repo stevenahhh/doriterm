@@ -1,0 +1,4 @@
+### Terminal
+
+- Terminals drawn with WebGL use less GPU memory: the drawing surface they share is as large as the terminals on screen
+  need instead of always 4096 pixels square, and shrinks again once they need less.
