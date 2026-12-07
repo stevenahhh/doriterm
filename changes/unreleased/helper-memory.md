@@ -11,3 +11,5 @@
 - A terminal drawn with WebGL no longer shows other terminals' characters in its own cells after they filled the glyph
   cache they share (many distinct CJK glyphs and emoji in several panes): shown again from a hidden tab, or redrawn for its
   cursor or a selection, it draws its cells anew first.
+- A terminal drawn with WebGL that is shown again from a hidden tab or pane puts its WebGL frame over its own lines again,
+  not the whole history above them.
