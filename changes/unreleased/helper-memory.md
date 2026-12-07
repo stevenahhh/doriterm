@@ -18,3 +18,4 @@
 
 - A scroll area's hidden scrollbar (the sidebar's lists) no longer makes the page draw everything after it into one extra
   layer as large as the window, which held about 50 MB of GPU memory on a high-density display.
+- A terminal's scrollbar no longer makes what its pane draws after it go into an extra layer as large as the pane.
