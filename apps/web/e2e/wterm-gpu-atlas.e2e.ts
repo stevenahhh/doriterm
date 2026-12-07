@@ -20,6 +20,7 @@ test.use({ serviceWorkers: "block", deviceScaleFactor: 2, viewport: { width: 240
 interface Shown {
   readonly width: number;
   readonly pixels: string;
+  readonly framed?: boolean;
 }
 
 test("a WebGL terminal shown again after another one filled their shared atlas draws its own glyphs", async ({
@@ -117,7 +118,11 @@ test("a WebGL terminal shown again after another one filled their shared atlas d
       if (!on || shown === null || element.getClientRects().length === 0) return;
       on = false;
       probe.remove();
-      Reflect.set(window, "__firstShown", { width: shown.width, pixels: shown.width > 0 ? shown.toDataURL() : "" });
+      Reflect.set(window, "__firstShown", {
+        width: shown.width,
+        pixels: shown.width > 0 ? shown.toDataURL() : "",
+        framed: element.querySelector(".term-grid")?.classList.contains("term-gpu-framed") ?? false,
+      });
     }).observe(probe);
     const tick = (): void => {
       frame += 1;
@@ -131,6 +136,8 @@ test("a WebGL terminal shown again after another one filled their shared atlas d
   const firstShown = (await sampled.jsonValue()) as Shown;
   // Either no frame yet (its rows show the text) or its own frame: never another terminal's glyphs in its cells.
   if (firstShown.width > 0) expect(firstShown.pixels === before.pixels, "the first frame shown is its own").toBe(true);
+  // And with no frame, its rows are not the ones left out of the paint (terminal.css): the text shows from one of them.
+  else expect(firstShown.framed, "rows clipped over an empty canvas").toBe(false);
 
   await page.evaluate(() =>
     (Reflect.get(window, "__terms") as { setRenderingPaused(paused: boolean): void }[])[0]?.setRenderingPaused(false),
