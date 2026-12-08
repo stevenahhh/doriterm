@@ -100,8 +100,11 @@ test("a terminal in a hidden tab frees its WebGL canvas and paints its frame aga
 });
 
 interface Placed {
-  readonly canvas: { readonly left: number; readonly top: number };
-  readonly row: { readonly left: number; readonly top: number };
+  readonly canvas: { readonly left: number; readonly top: number; readonly bottom: number };
+  readonly row: { readonly left: number; readonly top: number; readonly height: number };
+  /** The last live row's bottom, and the top of the view the rows scroll in. */
+  readonly lastBottom: number;
+  readonly viewTop: number;
   readonly ink: number;
 }
 
@@ -127,8 +130,11 @@ async function samplePlacement(page: Page, terminals: readonly Locator[]): Promi
         "__placed",
         elements.map((element) => {
           const canvas = element?.querySelector<HTMLCanvasElement>("canvas.term-gpu-canvas");
-          const row = element?.querySelector<HTMLElement>(".term-grid > .term-row:not(.term-scrollback-row)");
-          if (canvas == null || row == null) return null;
+          const rows = element?.querySelectorAll<HTMLElement>(".term-grid > .term-row:not(.term-scrollback-row)");
+          const row = rows?.item(0);
+          const last = rows?.item(rows.length - 1);
+          const view = element?.matches(".wterm") ? element : element?.querySelector(".wterm");
+          if (canvas == null || row == null || last == null || view == null) return null;
           let ink = 0;
           if (canvas.width > 0) {
             const { data } = canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height) ?? { data: [] };
@@ -137,7 +143,13 @@ async function samplePlacement(page: Page, terminals: readonly Locator[]): Promi
           }
           const box = canvas.getBoundingClientRect();
           const live = row.getBoundingClientRect();
-          return { canvas: { left: box.left, top: box.top }, row: { left: live.left, top: live.top }, ink };
+          return {
+            canvas: { left: box.left, top: box.top, bottom: box.bottom },
+            row: { left: live.left, top: live.top, height: live.height },
+            lastBottom: last.getBoundingClientRect().bottom,
+            viewTop: view.getBoundingClientRect().top,
+            ink,
+          };
         }),
       );
     }).observe(probe);
@@ -158,10 +170,24 @@ async function expectPlaced(page: Page, count: number): Promise<void> {
   for (const [index, each] of placed.entries()) {
     expect(each, `terminal ${index} has a WebGL canvas and a live row`).not.toBeNull();
     if (each === null) continue;
+    // The frame ends on its last live row and starts a whole number of rows above its first: the history lines it draws
+    // in the strip the view shows above the live rows, so it reaches the view's top and less than two rows past it.
     expect(
-      Math.abs(each.canvas.top - each.row.top),
-      `terminal ${index}: canvas top against its first live row`,
+      Math.abs(each.canvas.bottom - each.lastBottom),
+      `terminal ${index}: canvas bottom against its last live row`,
     ).toBeLessThan(1);
+    const above = each.row.top - each.canvas.top;
+    const rowsAbove = Math.round(above / each.row.height);
+    expect(Math.abs(above - rowsAbove * each.row.height), `terminal ${index}: canvas top on a row's edge`).toBeLessThan(
+      1,
+    );
+    expect(rowsAbove, `terminal ${index}: rows the canvas starts above its first live row`).toBeGreaterThanOrEqual(0);
+    expect(each.canvas.top, `terminal ${index}: canvas top against the view's top`).toBeLessThanOrEqual(
+      each.viewTop + 0.5,
+    );
+    expect(each.viewTop - each.canvas.top, `terminal ${index}: canvas top past the view's top`).toBeLessThan(
+      2 * each.row.height,
+    );
     expect(Math.abs(each.canvas.left - each.row.left), `terminal ${index}: canvas left`).toBeLessThan(1);
     expect(each.ink, `terminal ${index}: glyph ink in its canvas`).toBeGreaterThan(0);
   }

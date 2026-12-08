@@ -1,5 +1,5 @@
 diff --git a/dist/gpu-renderer.d.ts b/dist/gpu-renderer.d.ts
-index 67c54bff1d5dac142e242fe8b673f20f24fe0042..daeb8093fe63088c9efb50aaba4059c5f01a899e 100644
+index 67c54bff1d5dac142e242fe8b673f20f24fe0042..5cd1d8d8cdde51c2f2a784ce3eaed223213d72c7 100644
 --- a/dist/gpu-renderer.d.ts
 +++ b/dist/gpu-renderer.d.ts
 @@ -4,13 +4,24 @@ export interface GpuMetrics {
@@ -27,7 +27,13 @@ index 67c54bff1d5dac142e242fe8b673f20f24fe0042..daeb8093fe63088c9efb50aaba4059c5
  export type GpuCursor = {
      row: number;
      col: number;
-@@ -37,6 +48,17 @@ export declare class GpuGrid {
+@@ -33,18 +44,34 @@ export declare class GpuGrid {
+     private data;
+     private cols;
+     private rows;
++    /** History lines drawn above the screen's rows, newest last (configure). */
++    readonly lead: number;
+     private dpr;
      private metrics;
      private palette;
      private cursor;
@@ -45,7 +51,20 @@ index 67c54bff1d5dac142e242fe8b673f20f24fe0042..daeb8093fe63088c9efb50aaba4059c5
      static create(): GpuGrid | null;
      private constructor();
      get contextLost(): boolean;
-@@ -52,7 +74,19 @@ export declare class GpuGrid {
+     /** Sizes the canvas and picks the atlas; true when every row must be rebuilt. */
+-    configure(cols: number, rows: number, metrics: GpuMetrics, palette: GpuPalette): boolean;
++    configure(cols: number, rows: number, metrics: GpuMetrics, palette: GpuPalette, lead?: number): boolean;
+     private rgb;
+-    /** Rewrites one row's instances from the core. */
++    /** Rewrites one screen row's instances from the core. */
+     updateRow(core: TerminalCore, row: number): void;
++    /** Rewrites the lead row of the history line `offset` lines above the screen (0 the newest) from the core. */
++    updateLeadRow(core: TerminalCore, offset: number): void;
++    private _writeRow;
+     /** The atlas was cleared for space since these rows were written. */
+     get atlasStale(): boolean;
+     /** Accepts the current atlas after rebuilding every row against it. */
+@@ -52,7 +79,19 @@ export declare class GpuGrid {
      /** Whether a grid of this size fits the shared render target. */
      static fits(cols: number, rows: number, charWidth: number, rowHeight: number): boolean;
      setCursor(cursor: GpuCursor | null): void;
@@ -67,7 +86,7 @@ index 67c54bff1d5dac142e242fe8b673f20f24fe0042..daeb8093fe63088c9efb50aaba4059c5
  //# sourceMappingURL=gpu-renderer.d.ts.map
 \ No newline at end of file
 diff --git a/dist/gpu-renderer.js b/dist/gpu-renderer.js
-index b754b373bfbe44d76ab13c4e9a7e53000e9537da..7805d498a01c86f9378464283e318a4f8de30a9e 100644
+index b754b373bfbe44d76ab13c4e9a7e53000e9537da..93ac8ada8a637fbcc03ec6dcebd206c476aa6358 100644
 --- a/dist/gpu-renderer.js
 +++ b/dist/gpu-renderer.js
 @@ -17,8 +17,17 @@ const DECO_CURSOR_HOLLOW = 32;
@@ -565,11 +584,23 @@ index b754b373bfbe44d76ab13c4e9a7e53000e9537da..7805d498a01c86f9378464283e318a4f
  }
  function link(gl, vs, fs) {
      const compile = (type, src) => {
-@@ -411,11 +629,31 @@ export class GpuGrid {
+@@ -407,15 +625,43 @@ export class GpuGrid {
+         this.data = new Uint32Array(0);
+         this.cols = 0;
+         this.rows = 0;
++        /**
++         * History lines drawn above the screen's rows, newest last: the ones that show in the strip of the view above the
++         * live rows, so the frame covers everything the view shows at the end and the history rows there paint nothing.
++         */
++        this.lead = 0;
+         this.dpr = 1;
          this.metrics = null;
          this.palette = null;
          this.cursor = null;
-+        /** Selected cells as { row, from, to } runs of this grid, drawn in the palette's selection colours. */
++        /**
++         * Selected cells as { row, from, to } runs of this grid, drawn in the palette's selection colours: `row` is a screen
++         * row, or -1 - n for the history line n lines above the screen when it is one of the lead rows.
++         */
 +        this.selection = [];
 +        /**
 +         * The canvas holds this grid's cells, cursor and selection as they are: nothing changed since its last frame was
@@ -597,7 +628,15 @@ index b754b373bfbe44d76ab13c4e9a7e53000e9537da..7805d498a01c86f9378464283e318a4f
          const gl = ctx.gl;
          this.vao = gl.createVertexArray();
          gl.bindVertexArray(this.vao);
-@@ -442,6 +680,8 @@ export class GpuGrid {
+@@ -435,39 +681,53 @@ export class GpuGrid {
+         return this.ctx.contextLost;
+     }
+     /** Sizes the canvas and picks the atlas; true when every row must be rebuilt. */
+-    configure(cols, rows, metrics, palette) {
++    configure(cols, rows, metrics, palette, lead = 0) {
+         const dpr = window.devicePixelRatio || 1;
+         const atlas = this.ctx.atlas(metrics, dpr);
+         const paletteChanged = !this.palette ||
              this.palette.fg !== palette.fg ||
              this.palette.bg !== palette.bg ||
              this.palette.cursor !== palette.cursor ||
@@ -606,7 +645,11 @@ index b754b373bfbe44d76ab13c4e9a7e53000e9537da..7805d498a01c86f9378464283e318a4f
              this.palette.ansi.some((c, i) => c !== palette.ansi[i]);
          const atlasChanged = atlas !== this.atlas || atlas.generation !== this.atlasGeneration;
          const sizeChanged = cols !== this.cols ||
-@@ -452,6 +692,11 @@ export class GpuGrid {
+             rows !== this.rows ||
++            lead !== this.lead ||
+             dpr !== this.dpr ||
+             (metrics !== this.metrics &&
+                 (metrics.charWidth !== this.metrics?.charWidth ||
                      metrics.rowHeight !== this.metrics?.rowHeight));
          this.palette = palette;
          this.metrics = metrics;
@@ -618,12 +661,17 @@ index b754b373bfbe44d76ab13c4e9a7e53000e9537da..7805d498a01c86f9378464283e318a4f
          this.atlas = atlas;
          this.atlasGeneration = atlas.generation;
          if (sizeChanged) {
-@@ -461,13 +706,18 @@ export class GpuGrid {
-             this.data = new Uint32Array(cols * rows * STRIDE);
+             this.cols = cols;
+             this.rows = rows;
++            this.lead = lead;
+             this.dpr = dpr;
+-            this.data = new Uint32Array(cols * rows * STRIDE);
++            this.data = new Uint32Array(cols * (lead + rows) * STRIDE);
              const w = cols * metrics.charWidth;
-             const h = rows * metrics.rowHeight;
+-            const h = rows * metrics.rowHeight;
 -            this.canvas.style.width = `${w}px`;
 -            this.canvas.style.height = `${h}px`;
++            const h = (lead + rows) * metrics.rowHeight;
 +            // The bitmap is whole device pixels (draw()); a box of the exact grid size would scale it by the rounding
 +            // and move each row's glyphs by up to a pixel against the DOM's.
 +            this.canvas.style.width = `${Math.round(w * dpr) / dpr}px`;
@@ -640,17 +688,40 @@ index b754b373bfbe44d76ab13c4e9a7e53000e9537da..7805d498a01c86f9378464283e318a4f
      }
      rgb(index, rgb, fallback) {
          if (rgb !== undefined)
-@@ -480,6 +730,7 @@ export class GpuGrid {
+@@ -478,16 +738,38 @@ export class GpuGrid {
+             return this.palette.ansi[index];
+         return cubeColor(index);
      }
-     /** Rewrites one row's instances from the core. */
+-    /** Rewrites one row's instances from the core. */
++    /** Rewrites one screen row's instances from the core. */
      updateRow(core, row) {
++        this._writeRow(this.lead + row, (col) => core.getCell(row, col), this.cols);
++    }
++    /** Rewrites the lead row of the history line `offset` lines above the screen (0 the newest) from the core. */
++    updateLeadRow(core, offset) {
++        this._writeRow(this.lead - 1 - offset, (col) => core.getScrollbackCell(offset, col), core.getScrollbackLineLen(offset));
++    }
++    /** Writes grid row `at` from `cellAt`; the cells from `length` on are blank, as a history line shorter than the grid. */
++    _writeRow(at, cellAt, length) {
 +        this.drawn = false;
          const p = this.palette;
          const atlas = this.atlas;
          const data = this.data;
-@@ -488,6 +739,11 @@ export class GpuGrid {
-             const cell = core.getCell(row, col);
-             data[o] = col | (row << 16);
+-        let o = row * this.cols * STRIDE;
++        let o = at * this.cols * STRIDE;
+         for (let col = 0; col < this.cols; col++, o += STRIDE) {
+-            const cell = core.getCell(row, col);
+-            data[o] = col | (row << 16);
++            data[o] = col | (at << 16);
++            if (col >= length) {
++                data[o + 1] = ((p.bg << 8) | 0xff) >>> 0;
++                data[o + 2] = ((p.fg << 8) | 0xff) >>> 0;
++                data[o + 3] = 0;
++                data[o + 4] = 0;
++                data[o + 5] = 1;
++                continue;
++            }
++            const cell = cellAt(col);
              if (cell.width === 0) {
 +                // A wide glyph's second cell draws nothing of its own: its slot and decorations are cleared with its span,
 +                // or the glyph pass (whose quad reaches glyphPad past a cell, #3405) draws the glyph a narrow cell held
@@ -660,7 +731,7 @@ index b754b373bfbe44d76ab13c4e9a7e53000e9537da..7805d498a01c86f9378464283e318a4f
                  data[o + 5] = 0;
                  continue;
              }
-@@ -515,7 +771,8 @@ export class GpuGrid {
+@@ -515,7 +797,8 @@ export class GpuGrid {
                  deco |= DECO_STRIKE;
              let slot = 0;
              if (!mask && text) {
@@ -670,7 +741,7 @@ index b754b373bfbe44d76ab13c4e9a7e53000e9537da..7805d498a01c86f9378464283e318a4f
                  slot = packed & 0x7fffffff;
                  if (packed & 0x80000000)
                      deco |= DECO_COLOR_GLYPH;
-@@ -543,11 +800,35 @@ export class GpuGrid {
+@@ -543,69 +826,144 @@ export class GpuGrid {
              Math.round(rows * rowHeight * dpr) <= TILE_SIZE);
      }
      setCursor(cursor) {
@@ -690,10 +761,11 @@ index b754b373bfbe44d76ab13c4e9a7e53000e9537da..7805d498a01c86f9378464283e318a4f
 +        const bg = ((this.palette.selectionBg << 8) | 0xff) >>> 0;
 +        const fg = ((this.palette.selectionFg << 8) | 0xff) >>> 0;
 +        for (const run of this.selection) {
-+            if (run.row < 0 || run.row >= this.rows)
++            const row = this.lead + run.row;
++            if (row < 0 || row >= this.lead + this.rows)
 +                continue;
 +            for (let col = Math.max(0, run.from); col < Math.min(this.cols, run.to); col++) {
-+                const o = (run.row * this.cols + col) * STRIDE;
++                const o = (row * this.cols + col) * STRIDE;
 +                data[o + 1] = bg;
 +                data[o + 2] = fg;
 +            }
@@ -707,7 +779,10 @@ index b754b373bfbe44d76ab13c4e9a7e53000e9537da..7805d498a01c86f9378464283e318a4f
              return;
          const gl = ctx.gl;
          const m = this.metrics;
-@@ -557,14 +838,15 @@ export class GpuGrid {
+         const width = Math.round(this.cols * m.charWidth * this.dpr);
+-        const height = Math.round(this.rows * m.rowHeight * this.dpr);
++        const height = Math.round((this.lead + this.rows) * m.rowHeight * this.dpr);
+         const tile = ctx.tile(width, height);
          if (!tile)
              return;
          // GL's origin is bottom-left; tiles are addressed from the top for drawImage.
@@ -726,9 +801,11 @@ index b754b373bfbe44d76ab13c4e9a7e53000e9537da..7805d498a01c86f9378464283e318a4f
          const cur = this.palette.cursor;
          gl.uniform4f(ctx.uniforms.cursorColor, ((cur >> 16) & 255) / 255, ((cur >> 8) & 255) / 255, (cur & 255) / 255, 1);
          gl.bindVertexArray(this.vao);
-@@ -573,39 +855,88 @@ export class GpuGrid {
+         gl.bindBuffer(gl.ARRAY_BUFFER, this.instances);
+         const c = this.cursor;
          const o = c?.visible && c.row < this.rows && c.col < this.cols
-             ? (c.row * this.cols + c.col) * STRIDE
+-            ? (c.row * this.cols + c.col) * STRIDE
++            ? ((this.lead + c.row) * this.cols + c.col) * STRIDE
              : -1;
 +        // A selection draws over a copy of the cells; without one, only the cursor's cell is changed and put back.
 +        const data = this.selection.length > 0 ? this._selected() : this.data;
@@ -764,7 +841,7 @@ index b754b373bfbe44d76ab13c4e9a7e53000e9537da..7805d498a01c86f9378464283e318a4f
 +        // neighbours' backgrounds rather than under them. The scissor keeps an overhang at the grid's edge in this tile.
 +        gl.enable(gl.SCISSOR_TEST);
 +        gl.scissor(tile.x, ctx.canvas.height - tile.y - height, width, height);
-+        const instances = this.cols * this.rows;
++        const instances = this.cols * (this.lead + this.rows);
 +        gl.uniform1i(ctx.uniforms.stage, 0);
 +        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, instances);
 +        gl.enable(gl.BLEND);
@@ -1649,7 +1726,7 @@ index 78a86ffd96eec03222777f40e9db6a0561684c3f..66497a5289832718661ae759d1771045
   * xterm modifyOtherKeys level 2: keys whose legacy encoding loses their
   * modifiers become `CSI 27 ; modifier ; code ~`. Like xterm, and unlike
 diff --git a/dist/renderer.d.ts b/dist/renderer.d.ts
-index dbff0264a6d9d0fe4feea8d7de0ef8c617216b8b..c7708823c98fc2e168619ca9bdd802a9468ac0f7 100644
+index dbff0264a6d9d0fe4feea8d7de0ef8c617216b8b..26ee6aeb0cb72614f0653df19233effc6780b93f 100644
 --- a/dist/renderer.d.ts
 +++ b/dist/renderer.d.ts
 @@ -15,6 +15,12 @@ export interface RenderViewport {
@@ -1665,13 +1742,17 @@ index dbff0264a6d9d0fe4feea8d7de0ef8c617216b8b..c7708823c98fc2e168619ca9bdd802a9
  export declare class Renderer {
      private container;
      private rows;
-@@ -83,6 +89,23 @@ export declare class Renderer {
+@@ -83,6 +89,27 @@ export declare class Renderer {
      private syncCellCanvas;
      /** Frees the canvas bitmap and pixel buffer until a row needs them again. */
      private releaseCellImage;
 +    /** Asks the host for a render: a full GPU frame, which rebuilds every cell (see _drawGpu). */
 +    requestRender: (() => void) | null;
 +    private gpuPlaced;
++    private selectedCells;
++    private gpuCovered;
++    private gpuLeadSource;
++    private _coverGpuLead;
 +    private _syncGpuFramed;
 +    private _gpuCellsStale;
 +    private bitmapsReleased;
@@ -1689,7 +1770,7 @@ index dbff0264a6d9d0fe4feea8d7de0ef8c617216b8b..c7708823c98fc2e168619ca9bdd802a9
      /** Allocates the canvas bitmap on the first row that has canvas cells. */
      private ensureCellImage;
      /** Expands one row's cell colors into its canvas band and uploads it. */
-@@ -114,6 +137,8 @@ export declare class Renderer {
+@@ -114,6 +141,8 @@ export declare class Renderer {
      /** Turns the color canvas off so block cells keep their own colored spans. */
      setCanvasSuspended(suspended: boolean): void;
      requestSetup(): void;
@@ -1698,7 +1779,7 @@ index dbff0264a6d9d0fe4feea8d7de0ef8c617216b8b..c7708823c98fc2e168619ca9bdd802a9
      /** Re-read indexed colors in live and retained rows without rebuilding the grid. */
      invalidateColors(): void;
      /** Replaces decorations only, preserving native text selection. */
-@@ -122,8 +147,13 @@ export declare class Renderer {
+@@ -122,10 +151,18 @@ export declare class Renderer {
      get textStale(): boolean;
      /** The next render rebuilds DOM text even when the GPU path could paint. */
      requestText(): void;
@@ -1707,25 +1788,32 @@ index dbff0264a6d9d0fe4feea8d7de0ef8c617216b8b..c7708823c98fc2e168619ca9bdd802a9
      yieldToDom(): void;
 +    /**
 +     * The cells the host shows as selected: `{ row, from, to }` with `row` a grid row element. Rows of the live grid are
-+     * kept for the GPU path, which draws them in the selection colours and redraws at once; history rows are the DOM's.
++     * kept for the GPU path, which draws them in the selection colours and redraws at once, and so are the history rows its
++     * lead rows cover; other history rows are the DOM's.
 +     */
 +    setSelectedCells(cells: readonly SelectedCells[]): void;
      /** The GPU path can show this frame: live output with nothing that needs DOM. */
      private _gpuEligible;
++    private _gpuLead;
++    private _updateGpuLead;
      private _gpuFrame;
+     /** Cursor focus and blink from the host, as the CSS reads them. */
+     private _applyGpuCursor;
 diff --git a/dist/renderer.js b/dist/renderer.js
-index 05c93534c9ae3c6cde164329cd3ee0082c778f36..bff23048dab9c2ca9d57bbc6ac3dc5493f7775c0 100644
+index 05c93534c9ae3c6cde164329cd3ee0082c778f36..ab3deca594f0976f99c787be6d71e730a679a33c 100644
 --- a/dist/renderer.js
 +++ b/dist/renderer.js
-@@ -1,5 +1,7 @@
+@@ -1,5 +1,9 @@
  import { GraphicsLayer } from "./graphics-layer.js";
  import { GpuGrid } from "./gpu-renderer.js";
 +/** How often GPU frames resize a growing history; see _gpuFrame. */
 +const GPU_HISTORY_SIZE_MS = 1000;
++/** The most history lines a GPU frame draws above the screen (_gpuLead): the strip a view leaves over is under a row or two. */
++const GPU_LEAD_MAX = 4;
  import { getSelectionText, offsetAtCell, textPoint, } from "./selection.js";
  import { selectionRange } from "./selection-range.js";
  import { rectangleSelection } from "./rectangle-selection.js";
-@@ -158,8 +160,42 @@ function cellSpanPart(className, style, text) {
+@@ -158,8 +162,42 @@ function cellSpanPart(className, style, text) {
          html: `${opening}${content}</span>`,
          opening: flat ? opening : undefined,
          text: flat ? text : undefined,
@@ -1768,16 +1856,22 @@ index 05c93534c9ae3c6cde164329cd3ee0082c778f36..bff23048dab9c2ca9d57bbc6ac3dc549
  function safeLinkHref(uri) {
      if (!uri)
          return undefined;
-@@ -396,6 +432,8 @@ export class Renderer {
+@@ -396,6 +434,14 @@ export class Renderer {
          this.gpuPalette = null;
          this.gpuCursor = null;
          this.gpuCoreCursor = null;
 +        /** The host's selected cells, as grid-row runs the GPU path draws (setSelectedCells). */
 +        this.selectedRuns = [];
++        /** The cells setSelectedCells was last given, mapped again when the history rows under the GPU frame change. */
++        this.selectedCells = [];
++        /** History rows the GPU frame's lead rows cover, each with its line's offset above the screen (0 the newest). */
++        this.gpuCovered = new Map();
++        /** The history the lead rows were last written from. */
++        this.gpuLeadSource = null;
          this.hostObserver = null;
          this.blinkTimer = null;
          this.cellContext = null;
-@@ -409,6 +447,13 @@ export class Renderer {
+@@ -409,6 +455,13 @@ export class Renderer {
          this.cellSuspended = false;
          this.cellRowHeight = 0;
          this.cellCharWidth = 0;
@@ -1791,7 +1885,7 @@ index 05c93534c9ae3c6cde164329cd3ee0082c778f36..bff23048dab9c2ca9d57bbc6ac3dc549
          this.container = container;
          this.gpuWanted = options.renderer === "webgl";
          this.colorHost = options.colorHost ?? container;
-@@ -482,6 +527,10 @@ export class Renderer {
+@@ -482,6 +535,10 @@ export class Renderer {
              charWidth > 0 &&
              !this.hasImageFlow &&
              !this.cellSuspended &&
@@ -1802,7 +1896,7 @@ index 05c93534c9ae3c6cde164329cd3ee0082c778f36..bff23048dab9c2ca9d57bbc6ac3dc549
              (this.cellContext ?? (this.cellContext = this.cellCanvas.getContext("2d"))) !== null;
          if (!enabled) {
              const changed = this.cellEnabled;
-@@ -515,6 +564,75 @@ export class Renderer {
+@@ -515,6 +572,75 @@ export class Renderer {
          this.cellCanvas.height = 0;
          this.cellCanvas.hidden = true;
      }
@@ -1878,7 +1972,7 @@ index 05c93534c9ae3c6cde164329cd3ee0082c778f36..bff23048dab9c2ca9d57bbc6ac3dc549
      /** Allocates the canvas bitmap on the first row that has canvas cells. */
      ensureCellImage() {
          if (this.cellImage)
-@@ -571,6 +689,8 @@ export class Renderer {
+@@ -571,6 +697,8 @@ export class Renderer {
          // Keeping their boundaries lets a redraw preserve unchanged Unicode cells.
          const parts = [];
          let linkHtml = "";
@@ -1887,7 +1981,7 @@ index 05c93534c9ae3c6cde164329cd3ee0082c778f36..bff23048dab9c2ca9d57bbc6ac3dc549
          const content = {
              text: "",
              specialCells: [],
-@@ -612,14 +732,18 @@ export class Renderer {
+@@ -612,14 +740,18 @@ export class Renderer {
              const nextLinkKey = href ? linkKey : "";
              if (nextLinkKey !== outputLinkKey) {
                  if (outputLinkKey)
@@ -1908,7 +2002,7 @@ index 05c93534c9ae3c6cde164329cd3ee0082c778f36..bff23048dab9c2ca9d57bbc6ac3dc549
              else
                  parts.push(content);
          };
-@@ -768,7 +892,10 @@ export class Renderer {
+@@ -768,7 +900,10 @@ export class Renderer {
                  }
                  const ch = cell.chars ?? (cp >= 32 ? String.fromCodePoint(cp) : " ");
                  recordText(ch, col, 2);
@@ -1920,7 +2014,7 @@ index 05c93534c9ae3c6cde164329cd3ee0082c778f36..bff23048dab9c2ca9d57bbc6ac3dc549
                  const cursor = cursorCol >= col && cursorCol < col + 2;
                  const cls = cursor ? "term-wide term-cursor" : "term-wide";
                  appendStyledSpan(cls, cursor ? cursorCellStyle(style) : style, ch, cellLinkKey, cellLinkUri);
-@@ -840,7 +967,7 @@ export class Renderer {
+@@ -840,7 +975,7 @@ export class Renderer {
          flushRun(this.cols);
          flushCanvasRun();
          if (outputLinkKey)
@@ -1929,7 +2023,7 @@ index 05c93534c9ae3c6cde164329cd3ee0082c778f36..bff23048dab9c2ca9d57bbc6ac3dc549
          this.updateRowParts(rowEl, parts);
          this.rowText.set(rowEl, content);
          if (canvasTop)
-@@ -893,9 +1020,9 @@ export class Renderer {
+@@ -893,9 +1028,9 @@ export class Renderer {
          }
          const retained = start + parts.length - newEnd;
          const replaced = Math.max(oldEnd - start, newEnd - start);
@@ -1941,7 +2035,7 @@ index 05c93534c9ae3c6cde164329cd3ee0082c778f36..bff23048dab9c2ca9d57bbc6ac3dc549
          }
          else {
              // Replace only the changed middle, retaining the native text nodes and
-@@ -904,12 +1031,12 @@ export class Renderer {
+@@ -904,12 +1039,12 @@ export class Renderer {
              range.setStart(row, start);
              range.setEnd(row, oldEnd);
              range.deleteContents();
@@ -1960,7 +2054,7 @@ index 05c93534c9ae3c6cde164329cd3ee0082c778f36..bff23048dab9c2ca9d57bbc6ac3dc549
          }
          this.rowParts.set(row, parts);
      }
-@@ -1054,6 +1181,33 @@ export class Renderer {
+@@ -1054,6 +1189,33 @@ export class Renderer {
              this._scrollbackBottomSpacer.style.height = `${ordered.length ? (scrollbackCount - ordered[ordered.length - 1] - 1) * rowHeight : 0}px`;
          }
      }
@@ -1994,7 +2088,7 @@ index 05c93534c9ae3c6cde164329cd3ee0082c778f36..bff23048dab9c2ca9d57bbc6ac3dc549
      /** Applies application color overrides; true when any changed. */
      syncColorOverrides(colors = {}) {
          let changed = false;
-@@ -1149,14 +1303,16 @@ export class Renderer {
+@@ -1149,14 +1311,16 @@ export class Renderer {
              this.needsSetup = false;
              resized = true;
          }
@@ -2018,7 +2112,7 @@ index 05c93534c9ae3c6cde164329cd3ee0082c778f36..bff23048dab9c2ca9d57bbc6ac3dc549
              this._hideGpu();
          this.syncScrollback(core, viewport && {
              ...viewport,
-@@ -1218,7 +1374,9 @@ export class Renderer {
+@@ -1218,7 +1382,9 @@ export class Renderer {
          // Newly mounted history moves the live rows; keep the canvas over them.
          if (this.gpuShown)
              this._placeGpuCanvas();
@@ -2029,7 +2123,7 @@ index 05c93534c9ae3c6cde164329cd3ee0082c778f36..bff23048dab9c2ca9d57bbc6ac3dc549
          this.colorsChanged = false;
          this.selection.afterRender(this.selectionRows(), positions);
          this.painted = true;
-@@ -1330,6 +1488,11 @@ export class Renderer {
+@@ -1330,6 +1496,11 @@ export class Renderer {
      requestSetup() {
          this.needsSetup = true;
      }
@@ -2041,7 +2135,7 @@ index 05c93534c9ae3c6cde164329cd3ee0082c778f36..bff23048dab9c2ca9d57bbc6ac3dc549
      /** Re-read indexed colors in live and retained rows without rebuilding the grid. */
      invalidateColors() {
          this.colorsChanged = true;
-@@ -1349,15 +1512,34 @@ export class Renderer {
+@@ -1349,25 +1520,86 @@ export class Renderer {
      requestText() {
          this.forceText = true;
      }
@@ -2053,14 +2147,22 @@ index 05c93534c9ae3c6cde164329cd3ee0082c778f36..bff23048dab9c2ca9d57bbc6ac3dc549
      }
 +    /**
 +     * The cells the host shows as selected: `{ row, from, to }` with `row` a grid row element. Rows of the live grid are
-+     * kept for the GPU path, which draws them in the selection colours and redraws at once; history rows are the DOM's.
++     * kept for the GPU path, which draws them in the selection colours and redraws at once, and so are the history rows its
++     * lead rows cover; other history rows are the DOM's.
 +     */
 +    setSelectedCells(cells) {
++        this.selectedCells = cells;
 +        const runs = [];
 +        for (const { row, from, to } of cells) {
++            if (to <= from)
++                continue;
 +            const index = this.rowEls.indexOf(row);
-+            if (index >= 0 && to > from)
++            const offset = this.gpuCovered.get(row);
++            if (index >= 0)
 +                runs.push({ row: index, from, to });
++            // A history row under the frame's lead rows paints nothing (terminal.css): the frame draws its selection.
++            else if (offset !== undefined)
++                runs.push({ row: -1 - offset, from, to });
 +        }
 +        if (runs.length === 0 && this.selectedRuns.length === 0)
 +            return;
@@ -2079,7 +2181,52 @@ index 05c93534c9ae3c6cde164329cd3ee0082c778f36..bff23048dab9c2ca9d57bbc6ac3dc549
              !this.searchActive &&
              viewport?.live === true &&
              !!viewport.charWidth &&
-@@ -1377,10 +1559,26 @@ export class Renderer {
+             !!viewport.rowHeight &&
+-            GpuGrid.fits(this.cols, this.rows, viewport.charWidth, viewport.rowHeight) &&
++            GpuGrid.fits(this.cols, this.rows + this._gpuLead(core, viewport), viewport.charWidth, viewport.rowHeight) &&
+             !this.hasImageFlow &&
+             // Image positions follow the DOM scrollback, which the GPU path defers.
+             ((core.getGraphicsState?.()?.placements.length ?? 0) === 0 ||
+                 core.getScrollbackCount() === this._renderedScrollbackCount));
+     }
++    /**
++     * How many history lines the GPU frame draws above the screen: the view at the end shows the live rows and, above them,
++     * the strip its height leaves over, where the newest history lines show. Drawn by the frame, those rows paint nothing
++     * of their own (terminal.css), so the view's scrolled contents are one colour and the compositor keeps no tiles for
++     * them. None when a line there is wider than the grid (its cells past the frame show) or when the frame moved up by
++     * them would not start on a whole device pixel (the live rows' glyphs would move against the DOM's).
++     */
++    _gpuLead(core, viewport) {
++        const rowHeight = viewport.rowHeight;
++        const strip = (viewport.clientHeight ?? 0) - this.rows * rowHeight;
++        // A view that is not laid out (a hidden tab or pane, rendered all the same) has no strip to measure: the frame keeps
++        // the lead rows it has, so it covers the view again in the frame that shows the terminal.
++        const wanted = !viewport.clientHeight ? (this.gpu?.lead ?? 0) : strip > 0 ? Math.ceil(strip / rowHeight) : 0;
++        const lead = Math.min(core.getScrollbackCount(), wanted, GPU_LEAD_MAX);
++        if (!lead || !rowHeight)
++            return 0;
++        const shift = lead * rowHeight * (window.devicePixelRatio || 1);
++        if (Math.abs(shift - Math.round(shift)) > 1e-6)
++            return 0;
++        for (let offset = 0; offset < lead; offset++) {
++            if (core.getScrollbackLineLen(offset) > this.cols)
++                return 0;
++        }
++        return lead;
++    }
++    /** Writes the lead rows from the history when a screen row or the history changed since they were written. */
++    _updateGpuLead(core, force) {
++        const source = `${this.gpu.lead}:${core.getScrollbackCount()}:${core.getScrollbackDiscardedCount?.() ?? 0}`;
++        if (!force && source === this.gpuLeadSource)
++            return;
++        this.gpuLeadSource = source;
++        for (let offset = 0; offset < this.gpu.lead; offset++)
++            this.gpu.updateLeadRow(core, offset);
++    }
+     _gpuFrame(core, viewport, resized) {
+         if (!this.gpu) {
+             this.gpu = GpuGrid.create();
+@@ -1377,10 +1609,26 @@ export class Renderer {
              }
              // Hidden until a GPU frame paints it; a declined first frame keeps DOM.
              this.gpu.canvas.hidden = true;
@@ -2106,7 +2253,7 @@ index 05c93534c9ae3c6cde164329cd3ee0082c778f36..bff23048dab9c2ca9d57bbc6ac3dc549
              this.gpu.destroy();
              this.gpu = null;
              this.gpuWanted = false;
-@@ -1389,11 +1587,15 @@ export class Renderer {
+@@ -1389,25 +1637,34 @@ export class Renderer {
          if (this.colorsChanged || !this.gpuPalette)
              this.gpuPalette = this._readPalette();
          const style = getComputedStyle(this.container);
@@ -2117,12 +2264,32 @@ index 05c93534c9ae3c6cde164329cd3ee0082c778f36..bff23048dab9c2ca9d57bbc6ac3dc549
              rowHeight: viewport.rowHeight,
              fontFamily: style.fontFamily,
              fontSize: parseFloat(style.fontSize),
+-        }, this.gpuPalette);
 +            // The rows' own line-height, as CSS has it: the atlas lays its baselines out at it (GlyphAtlas.baseline).
 +            lineHeight: style.getPropertyValue("--term-row-height").trim() || `${viewport.rowHeight}px`,
-         }, this.gpuPalette);
++        }, this.gpuPalette, this._gpuLead(core, viewport));
          const all = this.gpuAllDirty || reconfigured || resized || this.colorsChanged;
++        let written = all;
          for (let r = 0; r < this.rows; r++) {
-@@ -1417,16 +1619,37 @@ export class Renderer {
+             if (all || core.isDirtyRow(r)) {
+                 this.gpu.updateRow(core, r);
+                 this.staleRows.add(r);
++                written = true;
+             }
+         }
++        // A screen row written may be one scrolled off the screen since: the lines above it moved too.
++        this._updateGpuLead(core, written);
+         // Filling the atlas clears it, leaving rows built earlier this frame
+         // pointing at freed slots: rebuild every row against the fresh atlas.
+         if (this.gpu.atlasStale) {
+             this.gpu.acknowledgeAtlas();
+             for (let r = 0; r < this.rows; r++)
+                 this.gpu.updateRow(core, r);
++            this._updateGpuLead(core, true);
+             // More distinct glyphs on screen than the atlas holds: paint this
+             // frame as DOM text and rebuild the GPU rows on the next one.
+             if (this.gpu.atlasStale) {
+@@ -1417,16 +1674,37 @@ export class Renderer {
                  return false;
              }
          }
@@ -2162,7 +2329,7 @@ index 05c93534c9ae3c6cde164329cd3ee0082c778f36..bff23048dab9c2ca9d57bbc6ac3dc549
          this.graphics.reconcile(core, {
              scrollTop: viewport.scrollTop,
              clientHeight: viewport.clientHeight,
-@@ -1460,10 +1683,14 @@ export class Renderer {
+@@ -1460,10 +1738,14 @@ export class Renderer {
              row: cursor.row,
              col: cursor.col,
              shape: cursor.shape ?? "block",
@@ -2179,7 +2346,7 @@ index 05c93534c9ae3c6cde164329cd3ee0082c778f36..bff23048dab9c2ca9d57bbc6ac3dc549
          this.gpu.setCursor(this._blinkedCursor(blinking));
      }
      /** Focus and blink classes change without output; redraw the cursor then. */
-@@ -1475,7 +1702,7 @@ export class Renderer {
+@@ -1475,7 +1757,7 @@ export class Renderer {
              if (!this.gpu || !this.gpuShown)
                  return;
              this._applyGpuCursor();
@@ -2188,7 +2355,7 @@ index 05c93534c9ae3c6cde164329cd3ee0082c778f36..bff23048dab9c2ca9d57bbc6ac3dc549
          });
          this.hostObserver.observe(host, {
              attributes: true,
-@@ -1500,22 +1727,34 @@ export class Renderer {
+@@ -1500,22 +1782,63 @@ export class Renderer {
              if (!this.gpu || !this.gpuShown)
                  return;
              this.gpu.setCursor(this._blinkedCursor(true));
@@ -2203,13 +2370,43 @@ index 05c93534c9ae3c6cde164329cd3ee0082c778f36..bff23048dab9c2ca9d57bbc6ac3dc549
 +        // canvas sat the whole history above the live rows once the terminal was shown again. It keeps where it was.
 +        if (!first || !this.gpu || first.offsetParent === null)
              return;
-         const transform = `translate(${first.offsetLeft}px, ${first.offsetTop}px)`;
+-        const transform = `translate(${first.offsetLeft}px, ${first.offsetTop}px)`;
++        const rowHeight = this.gpu.metrics?.rowHeight ?? 0;
++        const top = first.offsetTop - this.gpu.lead * rowHeight;
++        const transform = `translate(${first.offsetLeft}px, ${top}px)`;
          if (this.gpu.canvas.style.transform !== transform)
              this.gpu.canvas.style.transform = transform;
++        this._coverGpuLead(first.offsetTop, top, rowHeight);
 +        if (!this.gpuPlaced) {
 +            this.gpuPlaced = true;
 +            this._syncGpuFramed();
 +        }
++    }
++    /**
++     * Whether the frame, placed from `top` with its lead rows, covers the whole view (term-gpu-whole): then no row paints
++     * (terminal.css), the history rows above the view included, so the view's scrolled contents are one colour and the
++     * compositor keeps no tiles for them. The history rows lying whole in the lead band are kept with their lines' offsets
++     * above the screen, so a selection on them is drawn by the frame.
++     */
++    _coverGpuLead(liveTop, top, rowHeight) {
++        const covered = new Map();
++        for (let i = this._scrollbackRowEls.length - 1; i >= 0 && top < liveTop; i--) {
++            const row = this._scrollbackRowEls[i];
++            const at = row.offsetTop;
++            if (at < top)
++                break;
++            if (at + rowHeight <= liveTop)
++                covered.set(row, Math.round((liveTop - at) / rowHeight) - 1);
++        }
++        // The frame shows only a view that follows output, which is scrolled to its end in the task that draws the frame
++        // (a placement may run before that scroll): the view's top is measured where it is at the end.
++        const view = this.container.parentElement;
++        this.container.classList.toggle("term-gpu-whole", view !== null && view.scrollHeight - view.clientHeight - this.container.offsetTop >= top);
++        const changed = covered.size !== this.gpuCovered.size ||
++            [...covered].some(([row, offset]) => this.gpuCovered.get(row) !== offset);
++        this.gpuCovered = covered;
++        if (changed && this.selectedCells.length > 0)
++            this.setSelectedCells(this.selectedCells);
 +    }
 +    /** The rows stop painting (terminal.css) only while the GPU canvas holds a frame and sits over them. */
 +    _syncGpuFramed() {
@@ -2225,7 +2422,7 @@ index 05c93534c9ae3c6cde164329cd3ee0082c778f36..bff23048dab9c2ca9d57bbc6ac3dc549
          this.container.classList.remove("term-gpu-active");
          this.gpuShown = false;
      }
-@@ -1534,6 +1773,9 @@ export class Renderer {
+@@ -1534,6 +1857,9 @@ export class Renderer {
              fg: read("--term-app-fg", "var(--term-fg, #e5e5e5)"),
              bg: read("--term-app-bg", "var(--term-bg, #000)"),
              cursor: read("--term-app-cursor", "var(--term-cursor, var(--term-app-fg, var(--term-fg, #e5e5e5)))"),
@@ -2235,7 +2432,7 @@ index 05c93534c9ae3c6cde164329cd3ee0082c778f36..bff23048dab9c2ca9d57bbc6ac3dc549
              ansi: Array.from({ length: 16 }, (_, i) => read(`--term-color-${i}`, "#000")),
          };
          probe.remove();
-@@ -1542,6 +1784,8 @@ export class Renderer {
+@@ -1542,6 +1868,8 @@ export class Renderer {
      destroy() {
          this.hostObserver?.disconnect();
          this.hostObserver = null;
@@ -3019,10 +3216,10 @@ index 581372e9dc3fe2213fac13e8de8d4dd975fad059..abab30457d1da5b3de83d44e78fb720b
              this.resizeObserver.disconnect();
          if (this._visualViewportFrame)
 diff --git a/src/terminal.css b/src/terminal.css
-index f6e216811bfde7dee96c02347c1cce55b91a498d..641be338b382a3e97c55721934763984a9e74031 100644
+index f6e216811bfde7dee96c02347c1cce55b91a498d..fb6b7de7ce98d193415891aca791583bd2463988 100644
 --- a/src/terminal.css
 +++ b/src/terminal.css
-@@ -477,3 +477,20 @@
+@@ -477,3 +477,34 @@
    /* Above the grid rows, below images, search marks and selection. */
    z-index: 0;
  }
@@ -3032,14 +3229,28 @@ index f6e216811bfde7dee96c02347c1cce55b91a498d..641be338b382a3e97c55721934763984
 +   rasterised for text nobody sees. The cells are clipped, not hidden: every row keeps its box and text for selection,
 +   copy, find and assistive technology, and the row and a link's own box stay what a pointer lands on. A selection's
 +   own highlight (a row's ::after) still shows. A printout, the first DOM frame and a canvas sized anew, released or lost
-+   (each takes the class away) show the cells again. */
++   (each takes the class away) show the cells again. When the frame also draws the history lines in the strip above the
++   live rows and so covers the whole view (term-gpu-whole), every history row paints nothing the same way: the view's
++   scrolled contents are one colour, so the compositor keeps no tiles for them. */
 +@media screen {
-+  .term-grid.term-gpu-active.term-gpu-framed > .term-row:not(.term-scrollback-row) {
++  :is(
++      .term-grid.term-gpu-active.term-gpu-framed > .term-row:not(.term-scrollback-row),
++      .term-grid.term-gpu-active.term-gpu-framed.term-gpu-whole > .term-row
++    ) {
 +    background: none !important;
 +  }
 +
-+  .term-grid.term-gpu-active.term-gpu-framed > .term-row:not(.term-scrollback-row) > :not(.term-link),
-+  .term-grid.term-gpu-active.term-gpu-framed > .term-row:not(.term-scrollback-row) > .term-link > * {
++  :is(
++      .term-grid.term-gpu-active.term-gpu-framed > .term-row:not(.term-scrollback-row),
++      .term-grid.term-gpu-active.term-gpu-framed.term-gpu-whole > .term-row
++    )
++    > :not(.term-link),
++  :is(
++      .term-grid.term-gpu-active.term-gpu-framed > .term-row:not(.term-scrollback-row),
++      .term-grid.term-gpu-active.term-gpu-framed.term-gpu-whole > .term-row
++    )
++    > .term-link
++    > * {
 +    clip-path: inset(50%);
 +  }
 +}
